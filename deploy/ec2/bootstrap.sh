@@ -16,7 +16,7 @@ REPO_URL="${REPO_URL:-https://github.com/${GH_OWNER}/terminalpulse.git}"
 DIR="$HOME/terminalpulse"
 
 sudo apt-get update -y
-sudo apt-get install -y git curl
+sudo apt-get install -y git curl openssl
 
 if ! command -v k3s >/dev/null; then
   # k3s bundles containerd, Traefik and metrics-server (which the HPA needs).
@@ -29,6 +29,17 @@ cd "$DIR/deploy/k8s"
 sed -i "s#ghcr.io/OWNER/#ghcr.io/${OWNER_LC}/#" kustomization.yaml loadtest/kustomization.yaml
 
 kubectl apply -k .
+
+# Replace the placeholder admin key from config.yaml with a random one. The key is kept in
+# ~/.terminalpulse-admin-key so re-running this script keeps the same key.
+KEY_FILE="$HOME/.terminalpulse-admin-key"
+if [ ! -s "$KEY_FILE" ]; then
+  (umask 077; openssl rand -hex 24 > "$KEY_FILE")
+fi
+kubectl -n terminalpulse create secret generic terminalpulse-secrets \
+  --from-literal=ADMIN_API_KEY="$(cat "$KEY_FILE")" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n terminalpulse rollout restart deploy/api
+
 kubectl -n terminalpulse rollout status statefulset/postgres --timeout=300s
 kubectl -n terminalpulse rollout status deploy/gateway --timeout=300s
 kubectl -n terminalpulse rollout status deploy/api --timeout=300s
@@ -38,6 +49,7 @@ cat <<MSG
 
 TerminalPulse is running.
   Dashboard + API : http://${IP}:30080
+  Admin API key    : stored in ${KEY_FILE} (the dashboard asks for it before remote commands)
   Watch autoscaling: kubectl -n terminalpulse get hpa gateway -w
   3x load test     : kubectl apply -k ${DIR}/deploy/k8s/loadtest && kubectl -n terminalpulse logs -f job/loadtest
 MSG

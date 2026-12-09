@@ -145,7 +145,7 @@ Not needed for the free deploy above. This reproduces the autoscaling demo; it r
 GH_OWNER=<your-github-user> bash deploy/ec2/bootstrap.sh
 ```
 
-The script installs k3s (with metrics-server for the HPA) and applies `deploy/k8s` using the images CI pushes to GHCR. Make the packages public, or add a pull secret. Then:
+The script installs k3s (with metrics-server for the HPA), applies `deploy/k8s` using the images CI pushes to GHCR, and replaces the placeholder admin key with a random one saved in `~/.terminalpulse-admin-key`. Make the packages public, or add a pull secret. Then:
 
 ```bash
 kubectl apply -k deploy/k8s/loadtest
