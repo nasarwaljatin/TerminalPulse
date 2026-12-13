@@ -2,11 +2,10 @@
   "name": "terminalpulse",
   "private": true,
   "version": "1.0.0",
-  "description": "IoT payment terminal fleet platform: MQTT ingest, Redis Streams, Postgres, live dashboard, anomaly detection and an MCP server.",
+  "description": "IoT payment terminal fleet platform: MQTT ingest, Redis Streams, Postgres, live dashboard and anomaly detection.",
   "workspaces": [
     "services/gateway",
     "services/simulator",
-    "services/mcp-server",
     "dashboard"
   ],
   "scripts": {

@@ -4,7 +4,7 @@
 
 **Live demo: [terminalpulse.onrender.com](https://terminalpulse.onrender.com)**: a simulated fleet of 150 terminals streaming into the live dashboard. It runs on a free instance, so the first visit after a quiet period takes about a minute to wake up.
 
-TerminalPulse ingests transactions and heartbeats from a fleet of POS terminals over MQTT, persists them exactly once, streams fleet health to a live dashboard, flags faulty terminals with an Isolation Forest, and gives Claude six fleet-triage tools over the Model Context Protocol.
+TerminalPulse ingests transactions and heartbeats from a fleet of POS terminals over MQTT, persists them exactly once, streams fleet health to a live dashboard, flags faulty terminals with an Isolation Forest, and lets operators send remote commands back to terminals.
 
 ```mermaid
 flowchart LR
@@ -20,8 +20,6 @@ flowchart LR
   P1 & P2 -- "pub/sub tp:events" --> API[API + WebSocket hub]
   API -- "WebSocket ticks / 250 ms" --> D[React dashboard]
   API -- "features" --> ML[FastAPI + scikit-learn<br/>Isolation Forest]
-  MCP[MCP server] -- REST --> API
-  C[Claude] -- "6 tools" --> MCP
   API -- "cmd (QoS 1)" --> B
 ```
 
@@ -32,7 +30,6 @@ flowchart LR
 | `services/gateway` | TypeScript gateway. One image, roles picked by `ROLES`: **ingest** (MQTT → Redis Streams), **persist** (stream → batched Postgres writes), **api** (REST, WebSocket hub, dashboard hosting), **jobs** (anomaly scoring, retention), **sim** (bundled simulator). Optional embedded MQTT broker for single-container deploys. |
 | `services/simulator` | Fleet simulator (1,000+ terminals, fault profiles, remote-command handling), plus `loadtest.js` and the `reconcile.js` exactly-once test. |
 | `services/ml` | FastAPI scoring service: scikit-learn Isolation Forest trained on a labeled synthetic fleet, with per-flag explanations. |
-| `services/mcp-server` | MCP server exposing six fleet-triage tools to Claude. |
 | `dashboard` | React + Vite + Tailwind live dashboard. |
 | `shared/fault-profiles.json` | One source of truth for terminal behaviour, read by both the simulator and the ML data generator. |
 | `deploy/` | Mosquitto config, Kubernetes manifests (HPA 2→6), EC2/k3s bootstrap. |
@@ -48,7 +45,6 @@ flowchart LR
 | Zero duplicate payments across 100K txns with 10% forced redelivery | `UNIQUE (idempotency_key)` + `ON CONFLICT DO NOTHING` (`migrations/001_init.sql`). `reconcile.js` republishes 10% of transactions with the same key, the gateways run with `CHAOS_NOACK_RATE` so un-acked batches come back through `XAUTOCLAIM`, then the ledger is compared with Postgres row by row (count, per-terminal sums, per-status totals, no repeated key). Runs in CI. **Latest CI run: 100,000 transactions + 9,901 redeliveries → 100,000 rows, 0 duplicates.** |
 | Terminal status pushed to React in < 1 s over WebSockets | Persist workers publish batch deltas on Redis pub/sub; every API pod folds them into a tick every 250 ms (`ws.ts`). The dashboard header shows measured device → browser latency, with clock offset corrected by a ping/pong probe. |
 | Docker gateway pods autoscaled 2 → 6 by Kubernetes HPA under a 3x load test on EC2 | `Dockerfile`, `deploy/k8s/gateway.yaml` (HPA, CPU 60%), `deploy/k8s/loadtest/` (+3,400 txn/s on a 1,700 txn/s baseline), `deploy/ec2/bootstrap.sh` (k3s). |
-| 6 fleet-triage tools for Claude over MCP | `services/mcp-server/src/index.ts`: `get_fleet_overview`, `list_flagged_terminals`, `search_terminals`, `get_terminal_health`, `get_terminal_transactions`, `send_terminal_command`. |
 | Faulty terminals flagged at 0.9 recall with a scikit-learn Isolation Forest | `services/ml`. Trained unsupervised; threshold calibrated on a labeled validation split; evaluated on a held-out labeled set of 5,000 terminals. Latest run: **recall 0.90, precision 0.83, false-positive rate 1.5%**. `pytest` gates recall in CI. |
 
 ## Run it locally
@@ -126,8 +122,6 @@ The push starts the CI workflow. Open the repo's **Actions** tab: the *Reconcili
 
 **5. Send remote commands.** Click a terminal → *reboot / ping / clear queue*. The dashboard asks for the admin key: copy `ADMIN_API_KEY` from *terminalpulse → Environment* in Render.
 
-**6. Connect Claude (optional).** See [Use it from Claude](#use-it-from-claude-mcp) and set `TERMINALPULSE_API_URL=https://terminalpulse.onrender.com`.
-
 Render redeploys automatically on every push to `main`.
 
 Free-tier notes:
@@ -156,30 +150,6 @@ kubectl -n terminalpulse get hpa gateway -w
 ```
 
 The load test triples traffic (1,700 → ~5,100 txn/s) and the gateway Deployment scales from 2 toward 6 pods. Stop the instance afterwards so it doesn't use up free-plan credits.
-
-## Use it from Claude (MCP)
-
-Build once (`npm run build -w services/mcp-server`), then add the server to Claude Code:
-
-```bash
-claude mcp add terminalpulse -e TERMINALPULSE_API_URL=https://terminalpulse.onrender.com -e TERMINALPULSE_API_KEY=<admin key> -- node /absolute/path/to/services/mcp-server/dist/index.js
-```
-
-…or to Claude Desktop's `claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "terminalpulse": {
-      "command": "node",
-      "args": ["/absolute/path/to/services/mcp-server/dist/index.js"],
-      "env": { "TERMINALPULSE_API_URL": "http://localhost:8080", "TERMINALPULSE_API_KEY": "" }
-    }
-  }
-}
-```
-
-Try: *"Which terminals need attention right now? Reboot the ones where a reboot is likely to help and tell me which need a technician."* Claude calls `list_flagged_terminals` and `get_terminal_health`, then `send_terminal_command`. The simulator clears overheating and network faults on reboot about 75% of the time; card-reader faults persist.
 
 ## Design notes
 

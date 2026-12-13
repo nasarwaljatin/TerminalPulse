@@ -1,20 +1,18 @@
 # One Node image for the gateway (ingest / persist / api / jobs roles), the simulator,
-# the MCP server and the built dashboard. The ROLES env var picks what a container runs.
+# and the built dashboard. The ROLES env var picks what a container runs.
 #   docker build -t terminalpulse .
 FROM node:22-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY services/gateway/package.json services/gateway/
 COPY services/simulator/package.json services/simulator/
-COPY services/mcp-server/package.json services/mcp-server/
 COPY dashboard/package.json dashboard/
 RUN npm ci --no-audit --no-fund
 COPY shared shared
 COPY services/gateway services/gateway
 COPY services/simulator services/simulator
-COPY services/mcp-server services/mcp-server
 COPY dashboard dashboard
-RUN npm run build -w services/gateway -w services/simulator -w services/mcp-server -w dashboard \
+RUN npm run build -w services/gateway -w services/simulator -w dashboard \
  && npm prune --omit=dev --no-audit --no-fund
 
 FROM node:22-slim
@@ -31,8 +29,6 @@ COPY --from=build /app/services/gateway/dist ./services/gateway/dist
 COPY --from=build /app/services/gateway/migrations ./services/gateway/migrations
 COPY --from=build /app/services/simulator/package.json ./services/simulator/
 COPY --from=build /app/services/simulator/dist ./services/simulator/dist
-COPY --from=build /app/services/mcp-server/package.json ./services/mcp-server/
-COPY --from=build /app/services/mcp-server/dist ./services/mcp-server/dist
 COPY --from=build /app/dashboard/dist ./dashboard/dist
 USER node
 EXPOSE 8080
