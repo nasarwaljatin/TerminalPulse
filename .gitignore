@@ -12,3 +12,6 @@ services/ml/artifacts/
 ledger*.json
 .dev-infra/
 .claude/
+
+# Redis/Valkey snapshot files
+*.rdb
