@@ -166,7 +166,7 @@ Either way, the images come from GitHub Actions, which tests every push and publ
 
 ### Option 1: AWS EC2 with Docker Compose
 
-Runs Postgres, Redis, Mosquitto, the gateway, the API/dashboard, the ML service and a 200-terminal simulator as containers on a single `t3.micro` (1 GB RAM, plus 2 GB swap that the setup script adds). Only port 80 is open to the internet. CI runs this exact setup after every push to `main`, including a 1,000 msg/s load test.
+Runs Postgres, Redis, Mosquitto, the gateway, the API/dashboard, the ML service and a 200-terminal simulator as containers on a single `t3.micro` (1 GB RAM, plus 2 GB swap that the setup script adds). Only port 80 is open to the internet. CI runs this exact setup after every push to `main`: on a GitHub runner the whole stack used about 320 MB of memory, and the 1,000 msg/s load test measured p99 9 ms (expect higher latency on a `t3.micro`, which has slower CPUs).
 
 **What it costs.** Accounts created on or after 15 July 2025 get the AWS Free plan: $100 in credits (up to $200 with the sign-up activities) for 6 months, and nothing is charged unless you upgrade to a paid plan. This setup uses about $13–14 of credits a month (the `t3.micro`, its public IPv4 address and a 20 GB disk). Older accounts get 750 hours a month of `t3.micro` and of a public IPv4 address free for their first 12 months. Either way, set a budget alert (step 1).
 

@@ -66,9 +66,9 @@ curl -sf "http://localhost:${HTTP_PORT:-80}/readyz" >/dev/null || {
 }
 
 # Public IP from the instance metadata service (IMDSv2), if we're on EC2.
-TOKEN="$(curl -s -m 2 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || true)"
-IP="$(curl -s -m 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4 || true)"
-case "$IP" in *.*.*.*) ;; *) IP="<your-instance-public-ip>" ;; esac
+TOKEN="$(curl -sf -m 2 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || true)"
+IP="$(curl -sf -m 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4 || true)"
+[[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || IP="<your-instance-public-ip>"
 PORT_SUFFIX=""; [ "${HTTP_PORT:-80}" = 80 ] || PORT_SUFFIX=":${HTTP_PORT}"
 
 cat <<MSG
