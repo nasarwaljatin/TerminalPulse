@@ -4,7 +4,7 @@
 # Instance: Ubuntu 24.04, a free-tier-eligible type with >= 2 vCPU / 4 GB (e.g. m7i-flex.large or
 # c7i-flex.large on the AWS Free Plan), 20 GB gp3 disk. Security group: allow TCP 22 and 30080.
 #
-#   GH_OWNER=<your-github-user> bash bootstrap.sh
+#   GH_OWNER=<your-github-user> bash deploy/ec2/k3s-bootstrap.sh
 #
 # Images come from GHCR, published by .github/workflows/ci.yml on every push to main. Make the two
 # packages (terminalpulse, terminalpulse-ml) public in GitHub -> Packages, or add an imagePullSecret.

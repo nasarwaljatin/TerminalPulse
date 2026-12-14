@@ -61,9 +61,9 @@ flowchart LR
 | `services/ml` | FastAPI scoring service and the Isolation Forest, trained on a labeled synthetic fleet. |
 | `dashboard` | React live dashboard. |
 | `shared/fault-profiles.json` | Terminal behaviour (healthy and four fault types), shared by the simulator and the ML training-data generator. |
-| `deploy/` | Mosquitto config, Kubernetes manifests with the HPA and a load-test job, EC2/k3s bootstrap script. |
+| `deploy/` | EC2 Docker Compose setup (`deploy/ec2`), Mosquitto config, Kubernetes manifests with the HPA and a load-test job, k3s bootstrap script. |
 | `render.yaml` | Free deployment on Render (Blueprint). |
-| `.github/workflows/ci.yml` | Build, ML recall gate, reconciliation test, load test, image publishing to GHCR. |
+| `.github/workflows/ci.yml` | Build, ML recall gate, reconciliation test, load test, image publishing to GHCR, EC2 Compose smoke test. |
 
 ## Results
 
@@ -157,7 +157,71 @@ All settings are environment variables; `.env.example` lists them. The main ones
 
 ## Deploy for free
 
-The live demo runs on free tiers only, and nothing needs to be installed on your computer: Render builds the images, GitHub Actions runs the tests.
+Two ways, neither needs anything installed on your computer:
+
+- **AWS EC2 with Docker Compose:** the whole stack in Docker containers on one free-tier machine. Always on, no cold starts.
+- **Render + Neon:** managed free services; this is what the live demo uses. Sleeps when idle.
+
+Either way, the images come from GitHub Actions, which tests every push and publishes the images to GitHub Container Registry (`ghcr.io/nasarwaljatin/terminalpulse`, `ghcr.io/nasarwaljatin/terminalpulse-ml`).
+
+### Option 1: AWS EC2 with Docker Compose
+
+Runs Postgres, Redis, Mosquitto, the gateway, the API/dashboard, the ML service and a 200-terminal simulator as containers on a single `t3.micro` (1 GB RAM, plus 2 GB swap that the setup script adds). Only port 80 is open to the internet. CI runs this exact setup after every push to `main`, including a 1,000 msg/s load test.
+
+**What it costs.** Accounts created on or after 15 July 2025 get the AWS Free plan: $100 in credits (up to $200 with the sign-up activities) for 6 months, and nothing is charged unless you upgrade to a paid plan. This setup uses about $13–14 of credits a month (the `t3.micro`, its public IPv4 address and a 20 GB disk). Older accounts get 750 hours a month of `t3.micro` and of a public IPv4 address free for their first 12 months. Either way, set a budget alert (step 1).
+
+1. **Create the account.** Sign up at [aws.amazon.com](https://aws.amazon.com/free) and choose the **Free plan** (a card is needed for verification). In the console, pick a region near you in the top-right corner, e.g. **Asia Pacific (Mumbai)**. Then open **Billing → Budgets → Create budget → Use a template → Zero spend budget** so AWS emails you if anything ever costs money.
+2. **Launch the instance.** Go to **EC2 → Launch instance** and set:
+   - **Name:** `terminalpulse`
+   - **Application and OS image:** Ubuntu Server 24.04 LTS or newer (marked *Free tier eligible*), 64-bit (x86)
+   - **Instance type:** `t3.micro`
+   - **Key pair:** *Create new key pair*, keep the downloaded `.pem` file (a backup way in; the browser terminal below doesn't need it)
+   - **Network settings:** tick **Allow SSH traffic** (needed by the browser terminal) and **Allow HTTP traffic from the internet**
+   - **Configure storage:** 20 GiB gp3
+
+   Click **Launch instance**.
+3. **Open a terminal on it.** Select the instance → **Connect** → **EC2 Instance Connect** → **Connect**. A Linux terminal opens in your browser.
+4. **Install and start TerminalPulse** by pasting:
+
+   ```bash
+   git clone https://github.com/nasarwaljatin/TerminalPulse.git
+   ```
+
+   ```bash
+   sudo bash TerminalPulse/deploy/ec2/setup.sh
+   ```
+
+   The script installs Docker, adds swap, generates a database password and an admin API key into `deploy/ec2/.env`, pulls the images and starts everything. It ends by printing the dashboard address.
+5. **Open the dashboard** at `http://<public IPv4 address>` (shown on the instance's page). Type `http://` yourself; there's no HTTPS on a bare IP. 200 terminals come online within a minute, and anomaly flags appear after about 5 minutes of history.
+6. **Send remote commands.** Click a terminal → *reboot / ping / clear queue*. Print the admin key the dashboard asks for with:
+
+   ```bash
+   grep ADMIN_API_KEY TerminalPulse/deploy/ec2/.env
+   ```
+
+7. **Keep the address fixed (optional).** The public IP changes if you stop and start the instance. To keep one address, go to **EC2 → Elastic IPs → Allocate**, then **Actions → Associate** it with the instance. Release it if you delete the instance, because an unattached Elastic IP is billed.
+
+Run the load test on the instance (1,000 msg/s from 200 extra terminals for 60 s; prints p50/p95/p99):
+
+```bash
+cd ~/TerminalPulse/deploy/ec2 && sudo docker compose run --rm simulator node services/simulator/dist/loadtest.js --mqtt mqtt://mosquitto:1883 --api http://api:8080 --terminals 200 --rate 1000 --duration 60
+```
+
+A `t3.micro` has 2 vCPUs but is meant for light use: it can burst to full speed for a while, then slows down. A one-minute test is fine; a constant heavy load isn't.
+
+Everyday commands, from `~/TerminalPulse/deploy/ec2`:
+
+| Task | Command |
+| --- | --- |
+| Status | `sudo docker compose ps` |
+| Logs | `sudo docker compose logs -f --tail 50 api` |
+| Update to the latest images | `git pull && sudo docker compose pull && sudo docker compose up -d` |
+| Stop / start | `sudo docker compose stop` / `sudo docker compose start` |
+| Change the fleet size | edit `SIM_TERMINALS` in `.env`, then `sudo docker compose up -d` |
+
+The containers restart on their own after a reboot. When you're done with the project, **terminate** the instance (and release any Elastic IP).
+
+### Option 2: Render + Neon
 
 | Piece | Free service | What runs there |
 | --- | --- | --- |
@@ -189,13 +253,13 @@ Free-tier notes:
 
 ### Kubernetes on AWS EC2 (autoscaling, optional)
 
-This reproduces the HPA scaling from 2 to 6 gateway pods. It uses AWS Free Plan credits, so stop the instance when you're done. On an Ubuntu 24.04 instance with at least 2 vCPU / 4 GB (e.g. `m7i-flex.large`), with TCP 22 and 30080 open:
+This reproduces the HPA scaling from 2 to 6 gateway pods. It needs a bigger instance than Option 1: Ubuntu 24.04 with at least 2 vCPU / 4 GB (e.g. `m7i-flex.large`, Free plan eligible but about 9x the credits of a `t3.micro`, so terminate it when you're done), with TCP 22 and 30080 open:
 
 ```bash
-GH_OWNER=<your-github-user> bash deploy/ec2/bootstrap.sh
+GH_OWNER=<your-github-user> bash deploy/ec2/k3s-bootstrap.sh
 ```
 
-The script installs k3s (with metrics-server for the HPA), applies `deploy/k8s` with the images CI pushes to GHCR, and replaces the placeholder admin key with a random one saved in `~/.terminalpulse-admin-key`. Make the GHCR packages public, or add a pull secret. The dashboard is then on `http://<instance-ip>:30080`.
+The script installs k3s (with metrics-server for the HPA), applies `deploy/k8s` with the images CI pushes to GHCR, and replaces the placeholder admin key with a random one saved in `~/.terminalpulse-admin-key`. On a fork, make your GHCR packages public or add a pull secret. The dashboard is then on `http://<instance-ip>:30080`.
 
 Start the load job, which adds 3,400 txn/s on top of the simulator's 1,700 txn/s baseline, and watch the HPA scale the gateway:
 

@@ -1,0 +1,110 @@
+# TerminalPulse on one small EC2 instance (free-tier t3.micro, 1 GB RAM + swap) with Docker Compose.
+# Uses the images CI publishes to GHCR, so nothing is built on the instance.
+#
+#   sudo bash deploy/ec2/setup.sh     # first time: installs Docker, adds swap, writes .env, starts
+#   docker compose up -d              # later, from this folder
+#
+# Only the dashboard/API is published (port 80). Postgres, Redis and the MQTT broker stay on the
+# internal Docker network.
+name: terminalpulse
+
+x-app: &app
+  image: ghcr.io/${GHCR_OWNER:-nasarwaljatin}/terminalpulse:${TP_TAG:-latest}
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    mosquitto: { condition: service_started }
+  logging: &logging
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-env: &env
+  DATABASE_URL: postgres://terminalpulse:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/terminalpulse
+  REDIS_URL: redis://redis:6379
+  MQTT_URL: mqtt://mosquitto:1883
+  ML_URL: http://ml:8000
+  DB_POOL_SIZE: "5"
+  MQTT_INGEST_CONNECTIONS: "4"
+  PERSIST_CONCURRENCY: "1"
+  STREAM_MAXLEN: "100000"
+  RETENTION_HOURS: "24"
+  NODE_OPTIONS: --max-old-space-size=160
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+    environment:
+      POSTGRES_USER: terminalpulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: terminalpulse
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U terminalpulse"]
+      interval: 3s
+      retries: 40
+    mem_limit: 256m
+    logging: *logging
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec",
+              "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 40
+    mem_limit: 192m
+    logging: *logging
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0.20
+    restart: unless-stopped
+    volumes: ["../mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
+    mem_limit: 64m
+    logging: *logging
+
+  ml:
+    image: ghcr.io/${GHCR_OWNER:-nasarwaljatin}/terminalpulse-ml:${TP_TAG:-latest}
+    restart: unless-stopped
+    mem_limit: 384m
+    logging: *logging
+
+  # Ingest + persist worker: MQTT -> Redis Stream -> batched Postgres writes.
+  gateway:
+    <<: *app
+    environment:
+      <<: *env
+      ROLES: ingest,persist
+      INSTANCE_ID: gateway-1
+    mem_limit: 256m
+
+  # REST API, WebSocket hub, dashboard, anomaly scoring and retention jobs.
+  api:
+    <<: *app
+    environment:
+      <<: *env
+      ROLES: api,jobs
+      INSTANCE_ID: api-1
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?set ADMIN_API_KEY in .env}
+    ports: ["${HTTP_PORT:-80}:8080"]
+    mem_limit: 256m
+
+  # Simulated fleet of POS terminals.
+  simulator:
+    <<: *app
+    command: ["node", "services/simulator/dist/index.js"]
+    environment:
+      MQTT_URL: mqtt://mosquitto:1883
+      SIM_TERMINALS: ${SIM_TERMINALS:-200}
+      NODE_OPTIONS: --max-old-space-size=160
+    depends_on: [mosquitto, gateway, api]
+    mem_limit: 256m
+
+volumes:
+  pgdata:
+  redisdata:
