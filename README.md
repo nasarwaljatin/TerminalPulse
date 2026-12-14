@@ -4,7 +4,9 @@
 
 Real-time monitoring for a fleet of card-payment (POS) terminals. Terminals report transactions and heartbeats over MQTT; TerminalPulse stores every transaction exactly once, shows fleet health on a live dashboard, flags terminals that are likely faulty, and sends remote commands (reboot, ping, clear queue) back to them.
 
-**Live demo: [terminalpulse.onrender.com](https://terminalpulse.onrender.com)** — 150 simulated terminals streaming into the dashboard. It runs on a free instance, so the first visit after a quiet period takes about a minute to wake up.
+**Live demos:**
+- **AWS EC2 (Docker Compose): [13.237.244.225](http://13.237.244.225)** — 200 simulated terminals, always on.
+- **Render: [terminalpulse.onrender.com](https://terminalpulse.onrender.com)** — 150 simulated terminals; a free instance, so the first visit after a quiet period takes about a minute to wake up.
 
 ## Highlights
 
