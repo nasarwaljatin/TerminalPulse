@@ -224,3 +224,7 @@ kubectl -n terminalpulse get hpa gateway -w
 | `cd services/ml && pip install -r requirements.txt -r requirements-dev.txt && pytest` | Isolation Forest recall ≥ 0.88 on held-out data, deterministic data generator, `/score` flags an overheating terminal with a temperature reason. |
 | `node services/simulator/dist/reconcile.js --txns 100000 --dup-rate 0.1` | Ledger vs Postgres after 10% redelivery; exits non-zero on any mismatch. Needs a running gateway and `DATABASE_URL`. |
 | `node services/simulator/dist/loadtest.js --rate 5000 --duration 60 --max-p99 200` | Throughput and publish-to-persist p50/p95/p99 from persisted rows; fails if p99 > 200 ms. Needs a running gateway and API. |
+
+## License
+
+[MIT](LICENSE) © 2026 Jatin Nasarwal
